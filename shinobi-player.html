@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CCTV Drop Point</title>
+    <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background-color: #121212;
+            color: #fff;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            margin: 0;
+        }
+        h2 { margin-bottom: 20px; }
+        .video-container {
+            width: 80%;
+            max-width: 900px;
+            background: #000;
+            border-radius: 8px;
+            overflow: hidden;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.5);
+        }
+        video { width: 100%; height: auto; display: block; }
+        #status { margin-top: 10px; font-size: 14px; color: #aaa; }
+    </style>
+</head>
+<body>
+
+    <h2>CCTV Drop Point Ojek Online (OJOL)</h2>
+
+    <div class="video-container">
+        <video id="video" controls autoplay muted></video>
+    </div>
+    <div id="status">Mengecek koneksi jaringan . . .</div>
+
+    <script>
+        // DAFTAR URL STREAM
+        var localUrl1 = 'http://172.16.100.118:8080/3f13b1834afd0b67a114d0614f349658/hls/4iICQ0bReE/cctv_baru/s.m3u8';
+        var localUrl2 = 'http://192.168.0.1:8080/3f13b1834afd0b67a114d0614f349658/hls/4iICQ0bReE/cctv_baru/s.m3u8';
+        var publicUrl = 'http://202.169.224.59:8080/3f13b1834afd0b67a114d0614f349658/hls/4iICQ0bReE/cctv_baru/s.m3u8';
+
+        var video = document.getElementById('video');
+        var statusDiv = document.getElementById('status');
+
+        // Fungsi untuk menjalankan Player dengan HLS.js
+        function playStream(selectedUrl, sourceName) {
+            console.log("Menggunakan " + sourceName + ": " + selectedUrl);
+            statusDiv.innerText = "Terhubung via: " + sourceName;
+
+            if (Hls.isSupported()) {
+                var hls = new Hls({
+                    liveSyncDurationCount: 2,
+                    liveMaxLatencyDurationCount: 5,
+                    enableWorker: true,
+                    lowLatencyMode: true
+                });
+                hls.loadSource(selectedUrl);
+                hls.attachMedia(video);
+                hls.on(Hls.Events.MANIFEST_PARSED, function() {
+                    video.play();
+                });
+            } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+                video.src = selectedUrl;
+                video.addEventListener('loadedmetadata', function() {
+                    video.play();
+                });
+            }
+        }
+
+        // Daftar sumber stream
+        var streamSources = [
+            { url: localUrl1, name: "Jaringan Lokal Kantor (172.16)" },
+            { url: localUrl2, name: "Jaringan Lokal Kantor (192.168)" },
+            { url: publicUrl, name: "Koneksi Publik (Luar Kantor)" }
+        ];
+
+        function playStream(selectedUrl, sourceName, onError) {
+            console.log("Menggunakan " + sourceName + ": " + selectedUrl);
+            statusDiv.innerText = "Menghubungkan via: " + sourceName;
+
+            if (Hls.isSupported()) {
+                var hls = new Hls({
+                    liveSyncDurationCount: 2,
+                    liveMaxLatencyDurationCount: 5,
+                    enableWorker: true,
+                    lowLatencyMode: true
+                });
+
+                hls.on(Hls.Events.ERROR, function(event, data) {
+                    if (data.fatal) {
+                        hls.destroy();
+                        onError();
+                    }
+                });
+
+                hls.loadSource(selectedUrl);
+                hls.attachMedia(video);
+                hls.on(Hls.Events.MANIFEST_PARSED, function() {
+                    video.play().catch(function() {
+                        // Biarkan HLS error handler yang memutuskan jika pemutaran gagal
+                    });
+                });
+            } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+                video.onerror = function() {
+                    onError();
+                };
+
+                video.src = selectedUrl;
+                video.addEventListener('loadedmetadata', function() {
+                    video.play().catch(function() {
+                        onError();
+                    });
+                }, { once: true });
+            } else {
+                onError();
+            }
+        }
+
+        function tryPlaySource(index) {
+            if (index >= streamSources.length) {
+                statusDiv.innerText = "Semua sumber gagal. Coba periksa koneksi atau sumber stream.";
+                return;
+            }
+
+            var source = streamSources[index];
+            playStream(source.url, source.name, function() {
+                if (index + 1 < streamSources.length) {
+                    tryPlaySource(index + 1);
+                } else {
+                    statusDiv.innerText = "Gagal memutar semua stream. Silakan periksa koneksi.";
+                }
+            });
+        }
+
+        // Jalankan deteksi saat halaman dimuat
+        tryPlaySource(0);
+    </script>
+</body>
+</html>
