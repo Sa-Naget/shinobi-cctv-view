@@ -48,41 +48,14 @@
         var video = document.getElementById('video');
         var statusDiv = document.getElementById('status');
 
-        // Fungsi untuk menjalankan Player dengan HLS.js
-        function playStream(selectedUrl, sourceName) {
-            console.log("Menggunakan " + sourceName + ": " + selectedUrl);
-            statusDiv.innerText = "Terhubung via: " + sourceName;
-
-            if (Hls.isSupported()) {
-                var hls = new Hls({
-                    liveSyncDurationCount: 2,
-                    liveMaxLatencyDurationCount: 5,
-                    enableWorker: true,
-                    lowLatencyMode: true
-                });
-                hls.loadSource(selectedUrl);
-                hls.attachMedia(video);
-                hls.on(Hls.Events.MANIFEST_PARSED, function() {
-                    video.play();
-                });
-            } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-                video.src = selectedUrl;
-                video.addEventListener('loadedmetadata', function() {
-                    video.play();
-                });
-            }
-        }
-
-        // Daftar sumber stream
-        var streamSources = [
-            { url: localUrl1, name: "Jaringan Lokal Kantor (172.16)" },
-            { url: localUrl2, name: "Jaringan Lokal Kantor (192.168)" },
-            { url: publicUrl, name: "Koneksi Publik (Luar Kantor)" }
+        var localProbes = [
+            { url: localUrl2, name: 'Jaringan Lokal Kantor (192.168)', probe: 'http://192.168.0.1:8080/favicon.ico' },
+            { url: localUrl1, name: 'Jaringan Lokal Kantor (172.16)', probe: 'http://172.16.100.118:8080/favicon.ico' }
         ];
 
         function playStream(selectedUrl, sourceName, onError) {
-            console.log("Menggunakan " + sourceName + ": " + selectedUrl);
-            statusDiv.innerText = "Menghubungkan via: " + sourceName;
+            console.log('Menggunakan ' + sourceName + ': ' + selectedUrl);
+            statusDiv.innerText = 'Menghubungkan via: ' + sourceName + '...';
 
             if (Hls.isSupported()) {
                 var hls = new Hls({
@@ -122,24 +95,57 @@
             }
         }
 
-        function tryPlaySource(index) {
-            if (index >= streamSources.length) {
-                statusDiv.innerText = "Semua sumber gagal. Coba periksa koneksi atau sumber stream.";
-                return;
+        function testProbe(probeUrl, callback) {
+            var img = new Image();
+            var timer = setTimeout(function() {
+                cleanup();
+                callback(false);
+            }, 600);
+
+            function cleanup() {
+                clearTimeout(timer);
+                img.onload = null;
+                img.onerror = null;
             }
 
-            var source = streamSources[index];
-            playStream(source.url, source.name, function() {
-                if (index + 1 < streamSources.length) {
-                    tryPlaySource(index + 1);
-                } else {
-                    statusDiv.innerText = "Gagal memutar semua stream. Silakan periksa koneksi.";
+            img.onload = function() {
+                cleanup();
+                callback(true);
+            };
+            img.onerror = function() {
+                cleanup();
+                callback(false);
+            };
+
+            img.src = probeUrl + '?_=' + Date.now();
+        }
+
+        function fallbackToPublic() {
+            playStream(publicUrl, 'Koneksi Publik (Luar Kantor)', function() {
+                statusDiv.innerText = 'Gagal memutar semua stream. Silakan periksa koneksi.';
+            });
+        }
+
+        function detectNetworkAndPlay() {
+            statusDiv.innerText = 'Mengecek jaringan lokal...';
+
+            testProbe(localProbes[0].probe, function(ok192) {
+                if (ok192) {
+                    return playStream(localProbes[0].url, localProbes[0].name, fallbackToPublic);
                 }
+
+                testProbe(localProbes[1].probe, function(ok172) {
+                    if (ok172) {
+                        return playStream(localProbes[1].url, localProbes[1].name, fallbackToPublic);
+                    }
+
+                    fallbackToPublic();
+                });
             });
         }
 
         // Jalankan deteksi saat halaman dimuat
-        tryPlaySource(0);
+        detectNetworkAndPlay();
     </script>
 </body>
 </html>
