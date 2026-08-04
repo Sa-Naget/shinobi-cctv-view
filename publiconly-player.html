@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Live CCTV Kantor</title>
+    <!-- Library HLS.js untuk play video stream -->
+    <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background-color: #121212;
+            color: #fff;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            margin: 0;
+        }
+        h2 { margin-bottom: 20px; }
+        .video-container {
+            width: 80%;
+            max-width: 900px;
+            background: #000;
+            border-radius: 8px;
+            overflow: hidden;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.5);
+        }
+        video { width: 100%; height: auto; display: block; }
+    </style>
+</head>
+<body>
+
+    <h2>Live Streaming CCTV Kantor</h2>
+
+    <div class="video-container">
+        <video id="video" controls autoplay muted></video>
+    </div>
+
+    <script>
+        // Ganti URL STREAM_URL_SHINOBI dengan link embed HLS dari Shinobi kamu
+        var video = document.getElementById('video');
+        var videoSrc = 'http://202.169.224.59:8080/3f13b1834afd0b67a114d0614f349658/hls/4iICQ0bReE/cctv_baru/s.m3u8';
+
+        if (Hls.isSupported()) {
+            var hls = new Hls();
+            hls.loadSource(videoSrc);
+            hls.attachMedia(video);
+            hls.on(Hls.Events.MANIFEST_PARSED, function() {
+                video.play();
+            });
+        } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+            video.src = videoSrc;
+            video.addEventListener('loadedmetadata', function() {
+                video.play();
+            });
+        }
+    </script>
+</body>
+</html>
