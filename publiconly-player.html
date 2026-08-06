@@ -20,6 +20,7 @@
         }
         h2 { margin-bottom: 20px; }
         .video-container {
+            position: relative;
             width: 80%;
             max-width: 900px;
             background: #000;
@@ -27,15 +28,46 @@
             overflow: hidden;
             box-shadow: 0 4px 15px rgba(0,0,0,0.5);
         }
+        .video-container:fullscreen {
+            width: 100%;
+            max-width: none;
+            border-radius: 0;
+        }
         video { width: 100%; height: auto; display: block; }
+        .video-container:fullscreen video {
+            height: 100%;
+            object-fit: contain;
+        }
+        #toggleFullscreen {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            width: 36px;
+            height: 36px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: rgba(0, 0, 0, 0.55);
+            border: 1px solid rgba(255, 255, 255, 0.25);
+            border-radius: 6px;
+            cursor: pointer;
+            transition: background 0.15s ease;
+            z-index: 10;
+        }
+        #toggleFullscreen:hover { background: rgba(0, 0, 0, 0.8); }
+        #toggleFullscreen svg { width: 18px; height: 18px; fill: #fff; }
     </style>
 </head>
 <body>
 
-    <h2>CCTV Drop Point Ojek Online (OJOL)</h2>
+    <h2>CCTV Drop Point Ojek Online(OJOL)</h2>
 
-    <div class="video-container">
+    <div class="video-container" id="videoContainer">
         <video id="video" controls autoplay muted></video>
+        <button id="toggleFullscreen" title="Maximize" aria-label="Maximize">
+            <svg id="maximizeIcon" viewBox="0 0 24 24"><path d="M4 4h6V2H2v8h2V4zm14 0v6h2V2h-8v2h6zM4 20v-6H2v8h8v-2H4zm14 0h-6v2h8v-8h-2v6z"/></svg>
+            <svg id="minimizeIcon" viewBox="0 0 24 24" style="display:none;"><path d="M6 6H2V4h6v6H6V6zm12 0v4h-2V4h6v2h-4zM6 18v-4H4v6h6v-2H6zm12 0h-4v2h6v-6h-2v4z"/></svg>
+        </button>
     </div>
 
     <script>
@@ -56,6 +88,30 @@
                 video.play();
             });
         }
+
+        // Maximize / minimize (fullscreen) toggle
+        var container = document.getElementById('videoContainer');
+        var toggleBtn = document.getElementById('toggleFullscreen');
+        var maximizeIcon = document.getElementById('maximizeIcon');
+        var minimizeIcon = document.getElementById('minimizeIcon');
+
+        function updateButtonState() {
+            var isFullscreen = document.fullscreenElement === container;
+            maximizeIcon.style.display = isFullscreen ? 'none' : 'block';
+            minimizeIcon.style.display = isFullscreen ? 'block' : 'none';
+            toggleBtn.title = isFullscreen ? 'Minimize' : 'Maximize';
+            toggleBtn.setAttribute('aria-label', isFullscreen ? 'Minimize' : 'Maximize');
+        }
+
+        toggleBtn.addEventListener('click', function() {
+            if (document.fullscreenElement === container) {
+                document.exitFullscreen();
+            } else {
+                container.requestFullscreen();
+            }
+        });
+
+        document.addEventListener('fullscreenchange', updateButtonState);
     </script>
 </body>
 </html>
