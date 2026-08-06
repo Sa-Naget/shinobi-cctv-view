@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CCTV Drop Point</title>
+    <!-- Library HLS.js untuk play video stream -->
+    <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background-color: #121212;
+            color: #fff;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            margin: 0;
+        }
+        h2 { margin-bottom: 20px; }
+
+        .video-container {
+            position: relative;
+            width: 80%;
+            max-width: 900px;
+            background: #000;
+            border-radius: 8px;
+            overflow: hidden;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.5);
+        }
+        .video-container:fullscreen {
+            width: 100%;
+            max-width: none;
+            border-radius: 0;
+        }
+        video { width: 100%; height: auto; display: block; }
+        .video-container:fullscreen video {
+            height: 100%;
+            object-fit: contain;
+        }
+
+        /* Status badge (Live / Reconnecting) */
+        #statusBadge {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            padding: 4px 10px;
+            background: rgba(0, 0, 0, 0.55);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            border-radius: 20px;
+            font-size: 12px;
+            font-weight: bold;
+            letter-spacing: 0.03em;
+            z-index: 10;
+        }
+        #statusDot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: #e74c3c;
+            transition: background 0.2s ease;
+        }
+        #statusDot.live {
+            background: #2ecc71;
+            box-shadow: 0 0 6px #2ecc71;
+            animation: pulse 1.6s infinite;
+        }
+        @keyframes pulse {
+            0% { box-shadow: 0 0 0 0 rgba(46, 204, 113, 0.6); }
+            70% { box-shadow: 0 0 0 6px rgba(46, 204, 113, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(46, 204, 113, 0); }
+        }
+
+        /* Timestamp overlay */
+        #timestamp {
+            position: absolute;
+            bottom: 12px;
+            left: 10px;
+            padding: 3px 8px;
+            background: rgba(0, 0, 0, 0.5);
+            border-radius: 4px;
+            font-size: 12px;
+            font-variant-numeric: tabular-nums;
+            z-index: 10;
+            pointer-events: none;
+        }
+
+        /* Loading spinner */
+        #loadingSpinner {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 42px;
+            height: 42px;
+            border: 3px solid rgba(255, 255, 255, 0.2);
+            border-top-color: #fff;
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+            z-index: 10;
+        }
+        @keyframes spin { to { transform: translate(-50%, -50%) rotate(360deg); } }
+
+        /* Maximize / minimize button */
+        #toggleFullscreen {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            width: 36px;
+            height: 36px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: rgba(0, 0, 0, 0.55);
+            border: 1px solid rgba(255, 255, 255, 0.25);
+            border-radius: 6px;
+            cursor: pointer;
+            transition: background 0.15s ease;
+            z-index: 10;
+        }
+        #toggleFullscreen:hover { background: rgba(0, 0, 0, 0.8); }
+        #toggleFullscreen svg { width: 18px; height: 18px; fill: #fff; }
+
+        /* Custom mute button (replaces native controls) */
+        #muteToggle {
+            position: absolute;
+            bottom: 10px;
+            right: 10px;
+            width: 36px;
+            height: 36px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: rgba(0, 0, 0, 0.55);
+            border: 1px solid rgba(255, 255, 255, 0.25);
+            border-radius: 6px;
+            cursor: pointer;
+            transition: background 0.15s ease;
+            z-index: 10;
+        }
+        #muteToggle:hover { background: rgba(0, 0, 0, 0.8); }
+        #muteToggle svg { width: 18px; height: 18px; fill: #fff; }
+    </style>
+</head>
+<body>
+
+    <h2>CCTV Drop Point Ojek Online (OJOL)</h2>
+
+    <div class="video-container" id="videoContainer">
+        <video id="video" autoplay muted playsinline></video>
+
+        <div id="statusBadge">
+            <span id="statusDot"></span>
+            <span id="statusText">Connecting...</span>
+        </div>
+
+        <div id="timestamp"></div>
+
+        <div id="loadingSpinner"></div>
+
+        <button id="toggleFullscreen" title="Maximize" aria-label="Maximize">
+            <svg id="maximizeIcon" viewBox="0 0 24 24"><path d="M4 4h6V2H2v8h2V4zm14 0v6h2V2h-8v2h6zM4 20v-6H2v8h8v-2H4zm14 0h-6v2h8v-8h-2v6z"/></svg>
+            <svg id="minimizeIcon" viewBox="0 0 24 24" style="display:none;"><path d="M6 6H2V4h6v6H6V6zm12 0v4h-2V4h6v2h-4zM6 18v-4H4v6h6v-2H6zm12 0h-4v2h6v-6h-2v4z"/></svg>
+        </button>
+
+        <button id="muteToggle" title="Unmute" aria-label="Unmute">
+            <svg id="mutedIcon" viewBox="0 0 24 24"><path d="M16.5 12A4.5 4.5 0 0014 7.97v2.21l2.45 2.45c.03-.2.05-.42.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51A8.796 8.796 0 0021 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06a8.99 8.99 0 003.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z"/></svg>
+            <svg id="unmutedIcon" viewBox="0 0 24 24" style="display:none;"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0014 7.97v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg>
+        </button>
+    </div>
+
+    <script>
+        var videoSrc = 'http://202.169.224.59:8080/3f13b1834afd0b67a114d0614f349658/hls/4iICQ0bReE/cctv_baru/s.m3u8';
+
+        var video = document.getElementById('video');
+        var container = document.getElementById('videoContainer');
+        var statusDot = document.getElementById('statusDot');
+        var statusText = document.getElementById('statusText');
+        var timestampEl = document.getElementById('timestamp');
+        var spinner = document.getElementById('loadingSpinner');
+
+        var RECONNECT_DELAY_MS = 4000;
+        var hls = null;
+
+        function setStatus(state) {
+            // state: 'live' | 'connecting' | 'offline'
+            if (state === 'live') {
+                statusDot.classList.add('live');
+                statusText.textContent = 'Live';
+                spinner.style.display = 'none';
+            } else if (state === 'connecting') {
+                statusDot.classList.remove('live');
+                statusText.textContent = 'Connecting...';
+                spinner.style.display = 'block';
+            } else {
+                statusDot.classList.remove('live');
+                statusText.textContent = 'Reconnecting...';
+                spinner.style.display = 'block';
+            }
+        }
+
+        function startStream() {
+            setStatus('connecting');
+
+            if (Hls.isSupported()) {
+                if (hls) {
+                    hls.destroy();
+                }
+                hls = new Hls();
+                hls.loadSource(videoSrc);
+                hls.attachMedia(video);
+
+                hls.on(Hls.Events.MANIFEST_PARSED, function() {
+                    video.play();
+                });
+
+                hls.on(Hls.Events.ERROR, function(event, data) {
+                    if (data.fatal) {
+                        setStatus('offline');
+                        setTimeout(startStream, RECONNECT_DELAY_MS);
+                    }
+                });
+            } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+                video.src = videoSrc;
+                video.addEventListener('loadedmetadata', function() {
+                    video.play();
+                });
+                video.addEventListener('error', function() {
+                    setStatus('offline');
+                    setTimeout(startStream, RECONNECT_DELAY_MS);
+                });
+            }
+        }
+
+        video.addEventListener('playing', function() { setStatus('live'); });
+        video.addEventListener('waiting', function() { setStatus('connecting'); });
+        video.addEventListener('stalled', function() { setStatus('offline'); });
+
+        startStream();
+
+        // Timestamp overlay -- updates every second
+        function updateTimestamp() {
+            var now = new Date();
+            timestampEl.textContent = now.toLocaleString();
+        }
+        updateTimestamp();
+        setInterval(updateTimestamp, 1000);
+
+        // Maximize / minimize (fullscreen) toggle
+        var toggleBtn = document.getElementById('toggleFullscreen');
+        var maximizeIcon = document.getElementById('maximizeIcon');
+        var minimizeIcon = document.getElementById('minimizeIcon');
+
+        function updateFullscreenButton() {
+            var isFullscreen = document.fullscreenElement === container;
+            maximizeIcon.style.display = isFullscreen ? 'none' : 'block';
+            minimizeIcon.style.display = isFullscreen ? 'block' : 'none';
+            toggleBtn.title = isFullscreen ? 'Minimize' : 'Maximize';
+            toggleBtn.setAttribute('aria-label', isFullscreen ? 'Minimize' : 'Maximize');
+        }
+
+        toggleBtn.addEventListener('click', function() {
+            if (document.fullscreenElement === container) {
+                document.exitFullscreen();
+            } else {
+                container.requestFullscreen();
+            }
+        });
+
+        document.addEventListener('fullscreenchange', updateFullscreenButton);
+
+        // Custom mute / unmute toggle
+        var muteBtn = document.getElementById('muteToggle');
+        var mutedIcon = document.getElementById('mutedIcon');
+        var unmutedIcon = document.getElementById('unmutedIcon');
+
+        function updateMuteButton() {
+            mutedIcon.style.display = video.muted ? 'block' : 'none';
+            unmutedIcon.style.display = video.muted ? 'none' : 'block';
+            muteBtn.title = video.muted ? 'Unmute' : 'Mute';
+            muteBtn.setAttribute('aria-label', video.muted ? 'Unmute' : 'Mute');
+        }
+
+        muteBtn.addEventListener('click', function() {
+            video.muted = !video.muted;
+            updateMuteButton();
+        });
+
+        updateMuteButton();
+    </script>
+</body>
+</html>
