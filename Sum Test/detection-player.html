@@ -6,6 +6,9 @@
     <title>CCTV Drop Point</title>
     <!-- Library HLS.js untuk play video stream -->
     <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+    <!-- On-device person detection (runs fully in-browser, no data leaves this machine) -->
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.20.0/dist/tf.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -71,6 +74,7 @@
 
         /* ---------- TV chassis: the outer frame ---------- */
         .tv-frame {
+            position: relative;
             width: 80%;
             max-width: 900px;
             background: var(--frame-gradient);
@@ -93,6 +97,9 @@
             border-radius: 0 0 10px 10px;
             box-shadow: 0 6px 14px rgba(0,0,0,0.35);
         }
+
+        /* Phone-only chrome -- hidden on desktop, shown via the media query below */
+        .phone-notch, .phone-home-indicator { display: none; }
 
         /* ---------- The screen itself ---------- */
         .screen {
@@ -146,6 +153,90 @@
             z-index: 10;
         }
         @keyframes spin { to { transform: translate(-50%, -50%) rotate(360deg); } }
+
+        /* ---------- Person detection overlay ---------- */
+        #detectionOverlay {
+            position: absolute;
+            top: 0; left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 9;
+        }
+        .det-box {
+            position: absolute;
+            border: 2px solid #999;
+            border-radius: 4px;
+            transition: left 0.15s linear, top 0.15s linear, width 0.15s linear, height 0.15s linear;
+        }
+        .det-box.gofood { border-color: #2ecc71; box-shadow: 0 0 10px rgba(46, 204, 113, 0.5); }
+        .det-box.shopeefood { border-color: #ff7a1a; box-shadow: 0 0 10px rgba(255, 122, 26, 0.5); }
+        .det-box.other { border-color: #b8bec7; }
+        .det-label {
+            position: absolute;
+            top: -22px;
+            left: -2px;
+            padding: 2px 7px;
+            font-size: 11px;
+            font-weight: 700;
+            border-radius: 4px;
+            white-space: nowrap;
+            color: #0a0a0a;
+        }
+        .det-box.gofood .det-label { background: #2ecc71; }
+        .det-box.shopeefood .det-label { background: #ff7a1a; }
+        .det-box.other .det-label { background: #b8bec7; }
+
+        /* Arrival toast -- slides down from the top of the screen briefly */
+        #arrivalToast {
+            position: absolute;
+            top: 14px;
+            left: 50%;
+            transform: translate(-50%, -60px);
+            padding: 8px 16px;
+            border-radius: 8px;
+            font-size: 13px;
+            font-weight: 700;
+            color: #0a0a0a;
+            z-index: 15;
+            opacity: 0;
+            transition: transform 0.3s ease, opacity 0.3s ease;
+            box-shadow: 0 6px 20px rgba(0,0,0,0.35);
+            pointer-events: none;
+        }
+        #arrivalToast.show { transform: translate(-50%, 0); opacity: 1; }
+        #arrivalToast.gofood { background: #2ecc71; }
+        #arrivalToast.shopeefood { background: #ff7a1a; }
+        #arrivalToast.other { background: #dfe3e8; }
+
+        /* Detection toggle + arrival log entries (inside settings panel) */
+        .det-toggle-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 12px;
+            font-size: 12px;
+        }
+        #arrivalLog {
+            max-height: 130px;
+            overflow-y: auto;
+            border-top: 1px solid var(--panel-border);
+            padding-top: 8px;
+            margin-top: 4px;
+        }
+        .log-entry {
+            display: flex;
+            align-items: center;
+            gap: 7px;
+            font-size: 11.5px;
+            padding: 3px 0;
+            color: var(--muted-text);
+        }
+        .log-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+        .log-dot.gofood { background: #2ecc71; }
+        .log-dot.shopeefood { background: #ff7a1a; }
+        .log-dot.other { background: #b8bec7; }
+        .log-empty { font-size: 11.5px; opacity: 0.5; padding: 4px 0; }
 
         /* ---------- Control strip: outside the screen, part of the "bezel" ---------- */
         .control-bar {
@@ -238,7 +329,7 @@
             transition: max-height 0.25s ease, opacity 0.2s ease, margin-top 0.25s ease, border-color 0.25s ease;
         }
         #settingsPanel.open {
-            max-height: 420px;
+            max-height: 560px;
             opacity: 1;
             margin-top: 8px;
             border-color: var(--panel-border);
@@ -333,18 +424,94 @@
         }
         .switch input:checked + .switch-track { background: rgba(var(--accent-rgb), 0.6); }
         .switch input:checked + .switch-track:before { transform: translateX(16px); }
+
+        /* ================= PHONE MODE ================= */
+        /* Below this width, the "TV" becomes a phone: taller rounded
+           body, a notch up top, a gesture bar at the bottom, no stand. */
+        @media (max-width: 600px) {
+            body { height: auto; min-height: 100vh; padding: 24px 0; }
+            h2 { font-size: 1.15rem; padding: 0 16px; text-align: center; }
+
+            .tv-stand { display: none; }
+
+            .tv-frame {
+                width: 92%;
+                max-width: 380px;
+                border-radius: 44px;
+                padding: 34px 10px 22px 10px;
+                box-shadow: 0 20px 50px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,255,255,0.06);
+            }
+
+            .phone-notch {
+                display: block;
+                position: absolute;
+                top: 12px;
+                left: 50%;
+                transform: translateX(-50%);
+                width: 90px;
+                height: 22px;
+                background: #000;
+                border-radius: 14px;
+                z-index: 5;
+            }
+            .phone-notch::after {
+                content: "";
+                position: absolute;
+                top: 50%;
+                right: 14px;
+                transform: translateY(-50%);
+                width: 7px;
+                height: 7px;
+                border-radius: 50%;
+                background: rgba(255,255,255,0.15);
+            }
+
+            .screen { border-radius: 22px; }
+
+            .control-bar {
+                flex-direction: column;
+                align-items: stretch;
+                gap: 12px;
+                padding: 14px 6px 4px 6px;
+            }
+            .control-left {
+                justify-content: center;
+                order: 1;
+            }
+            .control-right {
+                justify-content: space-evenly;
+                order: 2;
+            }
+            .icon-btn { width: 42px; height: 42px; }
+            .icon-btn svg { width: 19px; height: 19px; }
+
+            #settingsPanel.open { max-height: 620px; }
+
+            .phone-home-indicator {
+                display: block;
+                width: 120px;
+                height: 4px;
+                margin: 14px auto 2px auto;
+                border-radius: 3px;
+                background: var(--muted-text);
+                opacity: 0.5;
+            }
+        }
     </style>
 </head>
 <body>
 
-    <h2>CCTV Drop Point Ojek Online (OJOL)</h2>
+    <h2>CCTV Drop Point Ojek Online (Ojol)</h2>
 
     <div class="tv-frame" id="videoContainer">
+        <div class="phone-notch"></div>
         <div class="screen">
             <div class="zoom-wrapper" id="zoomWrapper">
                 <video id="video" autoplay muted playsinline></video>
             </div>
             <div id="loadingSpinner"></div>
+            <div id="detectionOverlay"></div>
+            <div id="arrivalToast"></div>
         </div>
 
         <div class="control-bar">
@@ -357,6 +524,11 @@
             </div>
 
             <div class="control-right">
+                <button id="detectionToggle" class="icon-btn" title="Turn off driver detection" aria-label="Turn off driver detection">
+                    <svg id="eyeOnIcon" viewBox="0 0 24 24"><path d="M12 5c-5 0-9.27 3.11-11 7.5C2.73 16.89 7 20 12 20s9.27-3.11 11-7.5C21.27 8.11 17 5 12 5zm0 12.5a5 5 0 110-10 5 5 0 010 10zM12 9.5a3 3 0 100 6 3 3 0 000-6z"/></svg>
+                    <svg id="eyeOffIcon" viewBox="0 0 24 24" style="display:none;"><path d="M2 4.27l2.28 2.28.46.46A11.8 11.8 0 001 12.5C2.73 16.89 7 20 12 20a11.8 11.8 0 005.44-1.33l.44.44L20.17 21.6 21.6 20.17 3.43 2 2 4.27zm6.53 6.53l1.55 1.55a2 2 0 001.9 1.9L13.53 15A5 5 0 018.53 10.8zM12 7.5c.42 0 .82.06 1.2.17L11.1 9.77A3 3 0 019.5 8.17 5 5 0 0112 7.5zm0-2.5c5 0 9.27 3.11 11 7.5a12.9 12.9 0 01-3.06 4.53l-1.42-1.42A10.9 10.9 0 0020.9 12.5C19.34 9.03 15.9 7 12 7c-.7 0-1.38.07-2.04.2L8.4 5.64A12.6 12.6 0 0112 5z"/></svg>
+                </button>
+
                 <button id="settingsToggle" class="icon-btn" title="Settings" aria-label="Settings">
                     <svg viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.5.5 0 00.12-.64l-1.92-3.32a.5.5 0 00-.6-.22l-2.39.96a7.03 7.03 0 00-1.62-.94l-.36-2.54a.5.5 0 00-.5-.42h-3.84a.5.5 0 00-.5.42l-.36 2.54c-.59.24-1.13.56-1.62.94l-2.39-.96a.5.5 0 00-.6.22L2.66 8.84a.5.5 0 00.12.64l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.5.5 0 00-.12.64l1.92 3.32c.14.24.4.32.6.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.26.42.5.42h3.84c.24 0 .45-.18.5-.42l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.2.08.47 0 .6-.22l1.92-3.32a.5.5 0 00-.12-.64l-2.03-1.58zM12 15.5A3.5 3.5 0 1112 8.5a3.5 3.5 0 010 7z"/></svg>
                 </button>
@@ -414,12 +586,21 @@
 
                 <button class="settings-apply-btn" id="applySettings">Apply & Reconnect</button>
 
+                <div class="settings-row" style="margin-top: 14px;">
+                    <label>Recent arrivals</label>
+                    <div id="arrivalLog">
+                        <div class="log-empty">No arrivals detected yet.</div>
+                    </div>
+                </div>
+
                 <div class="shortcuts-hint">
                     Shortcuts: <b>F</b> fullscreen &nbsp;•&nbsp; <b>M</b> mute &nbsp;•&nbsp; <b>L</b> theme &nbsp;•&nbsp; <b>0</b> reset zoom<br>
                     Scroll to zoom, drag to pan, double-click to reset.
                 </div>
             </div>
         </div>
+
+        <div class="phone-home-indicator"></div>
     </div>
 
     <div class="tv-stand"></div>
@@ -689,6 +870,198 @@
             else if (e.key === 'l' || e.key === 'L') { toggleTheme(); }
             else if (e.key === '0') { resetZoom(); }
         });
+
+        // ================= Driver arrival detection =================
+        // Detects people in frame with an on-device model (COCO-SSD), then
+        // classifies each by sampling the color of their jacket:
+        //   green  -> GoFood
+        //   orange -> ShopeeFood
+        //   other  -> Customer (self pickup)
+        var detectionOverlay = document.getElementById('detectionOverlay');
+        var arrivalToast = document.getElementById('arrivalToast');
+        var arrivalLogEl = document.getElementById('arrivalLog');
+        var detectionToggle = document.getElementById('detectionToggle');
+        var eyeOnIcon = document.getElementById('eyeOnIcon');
+        var eyeOffIcon = document.getElementById('eyeOffIcon');
+
+        var DETECTION_INTERVAL_MS = 1200;
+        var CLASS_COOLDOWN_MS = 20000; // don't re-announce the same courier type within this window
+        var cocoModel = null;
+        var detectionEnabled = localStorage.getItem('cctv-detection') !== 'off';
+        var captureCanvas = document.createElement('canvas');
+        var captureCtx = captureCanvas.getContext('2d', { willReadFrequently: true });
+        var lastAnnounced = { gofood: 0, shopeefood: 0, other: 0 };
+        var arrivalHistory = [];
+
+        var LABELS = { gofood: 'GoFood', shopeefood: 'ShopeeFood', other: 'Someone' };
+
+        function updateDetectionButton() {
+            eyeOnIcon.style.display = detectionEnabled ? 'block' : 'none';
+            eyeOffIcon.style.display = detectionEnabled ? 'none' : 'block';
+            detectionToggle.title = detectionEnabled ? 'Turn off driver detection' : 'Turn on driver detection';
+            detectionToggle.setAttribute('aria-label', detectionToggle.title);
+            if (!detectionEnabled) {
+                detectionOverlay.innerHTML = '';
+            }
+        }
+        updateDetectionButton();
+
+        detectionToggle.addEventListener('click', function() {
+            detectionEnabled = !detectionEnabled;
+            localStorage.setItem('cctv-detection', detectionEnabled ? 'on' : 'off');
+            updateDetectionButton();
+        });
+
+        // Convert RGB (0-255) to HSV -- hue in degrees, s/v in 0-1
+        function rgbToHsv(r, g, b) {
+            r /= 255; g /= 255; b /= 255;
+            var max = Math.max(r, g, b), min = Math.min(r, g, b);
+            var h, s, v = max;
+            var d = max - min;
+            s = max === 0 ? 0 : d / max;
+            if (max === min) {
+                h = 0;
+            } else {
+                switch (max) {
+                    case r: h = (g - b) / d + (g < b ? 6 : 0); break;
+                    case g: h = (b - r) / d + 2; break;
+                    default: h = (r - g) / d + 4;
+                }
+                h *= 60;
+            }
+            return { h: h, s: s, v: v };
+        }
+
+        // Classify a jacket color sample into gofood / shopeefood / other
+        function classifyJacket(r, g, b) {
+            var hsv = rgbToHsv(r, g, b);
+            if (hsv.s < 0.28 || hsv.v < 0.18) return 'other'; // too dull/dark to read as a branded color
+            if (hsv.h >= 70 && hsv.h <= 165) return 'gofood';
+            if (hsv.h >= 6 && hsv.h <= 45) return 'shopeefood';
+            return 'other';
+        }
+
+        // Average the pixel color within a region of the capture canvas
+        function averageColor(x, y, w, h) {
+            x = Math.max(0, Math.round(x));
+            y = Math.max(0, Math.round(y));
+            w = Math.max(1, Math.round(w));
+            h = Math.max(1, Math.round(h));
+            if (x + w > captureCanvas.width) w = captureCanvas.width - x;
+            if (y + h > captureCanvas.height) h = captureCanvas.height - y;
+            if (w <= 0 || h <= 0) return { r: 0, g: 0, b: 0 };
+
+            var data = captureCtx.getImageData(x, y, w, h).data;
+            var rSum = 0, gSum = 0, bSum = 0, count = 0;
+            for (var i = 0; i < data.length; i += 4) {
+                rSum += data[i]; gSum += data[i + 1]; bSum += data[i + 2];
+                count++;
+            }
+            return { r: rSum / count, g: gSum / count, b: bSum / count };
+        }
+
+        function showToast(cls) {
+            arrivalToast.textContent = (cls === 'other' ? '👤 ' : cls === 'gofood' ? '🟢 ' : '🟠 ') + LABELS[cls] + ' have arrived!';
+            arrivalToast.className = cls;
+            requestAnimationFrame(function() {
+                arrivalToast.classList.add('show');
+            });
+            setTimeout(function() {
+                arrivalToast.classList.remove('show');
+            }, 3500);
+        }
+
+        function logArrival(cls) {
+            var entry = { cls: cls, time: new Date() };
+            arrivalHistory.unshift(entry);
+            arrivalHistory = arrivalHistory.slice(0, 15);
+            renderLog();
+        }
+
+        function renderLog() {
+            if (arrivalHistory.length === 0) {
+                arrivalLogEl.innerHTML = '<div class="log-empty">No arrivals detected yet.</div>';
+                return;
+            }
+            arrivalLogEl.innerHTML = arrivalHistory.map(function(entry) {
+                var timeStr = entry.time.toLocaleTimeString(undefined, { hour12: !use24Hour, hour: '2-digit', minute: '2-digit' });
+                return '<div class="log-entry"><span class="log-dot ' + entry.cls + '"></span>' +
+                    LABELS[entry.cls] + ' &middot; ' + timeStr + '</div>';
+            }).join('');
+        }
+
+        function renderBoxes(boxes, scaleX, scaleY) {
+            detectionOverlay.innerHTML = '';
+            boxes.forEach(function(box) {
+                var el = document.createElement('div');
+                el.className = 'det-box ' + box.cls;
+                el.style.left = (box.x * scaleX) + 'px';
+                el.style.top = (box.y * scaleY) + 'px';
+                el.style.width = (box.w * scaleX) + 'px';
+                el.style.height = (box.h * scaleY) + 'px';
+
+                var label = document.createElement('div');
+                label.className = 'det-label';
+                label.textContent = LABELS[box.cls];
+                el.appendChild(label);
+
+                detectionOverlay.appendChild(el);
+            });
+        }
+
+        function maybeAnnounce(cls) {
+            var now = Date.now();
+            if (now - lastAnnounced[cls] > CLASS_COOLDOWN_MS) {
+                lastAnnounced[cls] = now;
+                showToast(cls);
+                logArrival(cls);
+            }
+        }
+
+        function runDetection() {
+            if (!detectionEnabled || !cocoModel || video.readyState < 2 || video.videoWidth === 0) return;
+
+            captureCanvas.width = video.videoWidth;
+            captureCanvas.height = video.videoHeight;
+            captureCtx.drawImage(video, 0, 0, captureCanvas.width, captureCanvas.height);
+
+            cocoModel.detect(video).then(function(predictions) {
+                var people = predictions.filter(function(p) { return p.class === 'person' && p.score > 0.5; });
+                var boxes = [];
+
+                people.forEach(function(p) {
+                    var x = p.bbox[0], y = p.bbox[1], w = p.bbox[2], h = p.bbox[3];
+                    // Sample the torso region -- below the head, above the legs --
+                    // to read the jacket color rather than skin, helmet, or ground.
+                    var sampleX = x + w * 0.2;
+                    var sampleY = y + h * 0.28;
+                    var sampleW = w * 0.6;
+                    var sampleH = h * 0.28;
+
+                    var color = averageColor(sampleX, sampleY, sampleW, sampleH);
+                    var cls = classifyJacket(color.r, color.g, color.b);
+
+                    boxes.push({ x: x, y: y, w: w, h: h, cls: cls });
+                    maybeAnnounce(cls);
+                });
+
+                var rect = video.getBoundingClientRect();
+                var screenRect = detectionOverlay.getBoundingClientRect();
+                var scaleX = screenRect.width / video.videoWidth;
+                var scaleY = screenRect.height / video.videoHeight;
+                renderBoxes(boxes, scaleX, scaleY);
+            }).catch(function() { /* skip a bad frame silently */ });
+        }
+
+        // Load the model in the background; detection starts once it's ready
+        if (window.cocoSsd) {
+            cocoSsd.load().then(function(model) {
+                cocoModel = model;
+                setInterval(runDetection, DETECTION_INTERVAL_MS);
+            }).catch(function(err) {
+                console.error('Could not load detection model:', err);
+            });
+        }
     </script>
 </body>
 </html>
